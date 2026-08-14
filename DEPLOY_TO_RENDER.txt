@@ -1,0 +1,21 @@
+RENDER DEPLOYMENT
+
+1. Put all files in this folder into the ROOT of your GitHub repository.
+2. Do NOT upload .env, secrets.toml, ca.pem, or any passwords/tokens.
+3. Push the repository to GitHub.
+4. In Render: New + > Blueprint.
+5. Connect/select the GitHub repository.
+6. Render reads render.yaml automatically.
+7. Enter the 5 requested Aiven values:
+   MYSQL_HOST
+   MYSQL_PORT
+   MYSQL_USER
+   MYSQL_PASSWORD
+   MYSQL_DATABASE
+8. Apply/Deploy the Blueprint.
+9. Wait for the deploy to finish and open the .onrender.com URL.
+10. Future commits to the linked GitHub branch auto-deploy.
+
+BLE collection stays on your local sensor PC. Do NOT run ble_to_mysql.py as
+the Render web service because Render does not have access to your Bluetooth
+adapter.

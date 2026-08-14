@@ -1,0 +1,6 @@
+streamlit>=1.42,<2
+pymysql>=1.1,<2
+cryptography>=43,<47
+pandas>=2.2,<3
+numpy>=2.0,<3
+python-dotenv>=1.0,<2
