@@ -52,6 +52,11 @@ FFH_GYRO = 700.0
 FREEFALL_ACC = 0.50
 FREEFALL_LOOKBACK_SECONDS = 1.5
 
+# IMPORTANT:
+# This must match ble_to_mysql.py so the dashboard counts the
+# same alert events that the Discord bot would send.
+ALERT_COOLDOWN_SECONDS = 10
+
 
 # ==========================================================
 # MYSQL CONNECTION
@@ -558,30 +563,85 @@ def classify_events(df):
 
 
 def create_event_log(df):
-    abnormal_events = [
-        "Near Miss",
-        "Slip / Trip / Fall",
-        "Fall From Height",
-    ]
+    """
+    Replays the SAME alert decision logic used by the Discord bot.
 
-    events = df[df["event"].isin(abnormal_events)].copy()
+    Discord behaviour:
+    - First abnormal event -> alert
+    - Within 10 seconds -> suppress same/lower severity
+    - Within 10 seconds -> allow higher-severity escalation
+    - After 10 seconds -> allow a new alert
 
-    if events.empty:
-        return events
+    This means the dashboard's Near Miss / STF / FFH counts and
+    event history follow the Discord alert logic instead of
+    counting every threshold crossing.
+    """
 
-    events["previous_event"] = events["event"].shift(1)
-    events["previous_time"] = events["reading_time"].shift(1)
-    events["time_gap"] = (
-        events["reading_time"] - events["previous_time"]
-    ).dt.total_seconds()
+    severity = {
+        "Near Miss": 1,
+        "Slip / Trip / Fall": 2,
+        "Fall From Height": 3,
+    }
 
-    events["new_event"] = (
-        (events["event"] != events["previous_event"])
-        | (events["time_gap"] > 2)
-        | events["time_gap"].isna()
+    if df.empty:
+        return pd.DataFrame()
+
+    # Data should already be sorted, but enforce it so the replay
+    # always follows the same chronological order as live BLE data.
+    ordered_df = df.sort_values(
+        "reading_time",
+        ascending=True,
     )
 
-    return events[events["new_event"]].copy()
+    alert_indices = []
+
+    last_alert_time = None
+    last_alert_severity = 0
+
+    for index, row in ordered_df.iterrows():
+        event = row["event"]
+
+        if event not in severity:
+            continue
+
+        event_severity = severity[event]
+        timestamp = row["reading_time"]
+
+        send_alert = False
+
+        # First abnormal event.
+        if last_alert_time is None:
+            send_alert = True
+
+        else:
+            seconds_since_alert = (
+                timestamp - last_alert_time
+            ).total_seconds()
+
+            # Same rule as ble_to_mysql.py:
+            # after the cooldown, a new event can alert.
+            if seconds_since_alert >= ALERT_COOLDOWN_SECONDS:
+                send_alert = True
+
+            # During cooldown, only a MORE serious event
+            # is allowed through.
+            elif event_severity > last_alert_severity:
+                send_alert = True
+
+        if send_alert:
+            alert_indices.append(index)
+            last_alert_time = timestamp
+            last_alert_severity = event_severity
+
+    if not alert_indices:
+        return ordered_df.iloc[0:0].copy()
+
+    event_log = ordered_df.loc[alert_indices].copy()
+
+    # Helpful name for display/debugging.
+    event_log["discord_equivalent_alert"] = True
+
+    return event_log
 
 
 
@@ -792,6 +852,11 @@ with st.sidebar.expander("⚙️ Detection Thresholds"):
     st.write(
         f"FFH ≥ {FFH_ACC:.2f} g + free-fall evidence or {FFH_GYRO:.0f} °/s"
     )
+    st.caption(
+        f"Safety-event counts follow the Discord bot: "
+        f"{ALERT_COOLDOWN_SECONDS}s cooldown with immediate "
+        f"higher-severity escalation."
+    )
 
 
 # ==========================================================
@@ -978,7 +1043,7 @@ def display_all_workers():
         st.markdown("### Events by Worker")
         st.bar_chart(event_chart)
 
-    st.markdown("### ⚠️ Site Event History")
+    st.markdown("### ⚠️ Discord-Synced Site Event History")
 
     if not all_events:
         st.success("No abnormal safety events detected.")
@@ -1088,7 +1153,7 @@ def display_single_worker():
         [
             "📈 Acceleration",
             "🔄 Gyroscope",
-            "⚠️ Events",
+            "⚠️ Discord-Synced Events",
             "📋 Raw Data",
         ]
     )
