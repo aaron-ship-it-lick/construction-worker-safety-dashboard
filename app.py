@@ -27,6 +27,74 @@ st.set_page_config(
 
 
 # ==========================================================
+# AUTHORISED ACCESS LOGIN
+# ==========================================================
+
+DASHBOARD_PASSWORD = "password"
+
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
+
+
+def show_login_page():
+    st.markdown(
+        """
+        <div style="
+            max-width: 520px;
+            margin: 80px auto 0 auto;
+            padding: 36px;
+            border: 1px solid #e5e7eb;
+            border-radius: 18px;
+            background: white;
+            box-shadow: 0 8px 28px rgba(0,0,0,0.08);
+            text-align: center;
+        ">
+            <div style="font-size: 52px;">👷🔒</div>
+            <h1 style="margin-bottom: 6px;">
+                Construction Worker Safety Dashboard
+            </h1>
+            <p style="color: #6b7280; margin-top: 0;">
+                Authorised personnel only
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.write("")
+
+    _, centre, _ = st.columns([1, 1.3, 1])
+
+    with centre:
+        password_input = st.text_input(
+            "Password",
+            type="password",
+            placeholder="Enter dashboard password",
+            key="dashboard_password_input",
+        )
+
+        login_button = st.button(
+            "🔐 Login",
+            use_container_width=True,
+            type="primary",
+        )
+
+        st.caption("Password is password for teacher marking")
+
+        if login_button:
+            if password_input == DASHBOARD_PASSWORD:
+                st.session_state.authenticated = True
+                st.rerun()
+            else:
+                st.error("Incorrect password. Access denied.")
+
+
+if not st.session_state.authenticated:
+    show_login_page()
+    st.stop()
+
+
+# ==========================================================
 # TIMEZONE
 # ==========================================================
 
@@ -853,6 +921,13 @@ st.caption(
 # ==========================================================
 
 st.sidebar.header("Dashboard Controls")
+
+if st.sidebar.button(
+    "🔒 Logout",
+    use_container_width=True,
+):
+    st.session_state.authenticated = False
+    st.rerun()
 
 
 with st.sidebar.expander("➕ Add Worker"):
