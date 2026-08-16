@@ -667,6 +667,154 @@ def downsample(df, maximum_points=5000):
     return df.iloc[::step].copy()
 
 
+# ==========================================================
+# INCIDENT TREND ANALYSIS
+# ==========================================================
+
+
+def get_hourly_time_index(date_value):
+    """
+    Creates hourly time buckets for the selected day.
+
+    Live Today:
+    midnight -> current hour
+
+    History:
+    midnight -> 23:00
+    """
+    start = pd.Timestamp(
+        datetime.combine(
+            date_value,
+            datetime.min.time(),
+        )
+    )
+
+    if date_value == today:
+        current_time = datetime.now(SG_TIME).replace(tzinfo=None)
+        end = pd.Timestamp(current_time).floor("h")
+    else:
+        end = start + pd.Timedelta(hours=23)
+
+    return pd.date_range(
+        start=start,
+        end=end,
+        freq="h",
+    )
+
+
+def build_worker_incident_trend(worker_results, date_value):
+    """
+    Builds an hourly incident-count time series for every worker.
+
+    Uses the already Discord-synchronised event_log, so these
+    numbers follow the same 10-second cooldown / escalation logic
+    used elsewhere in the dashboard.
+    """
+    hourly_index = get_hourly_time_index(date_value)
+
+    trend_df = pd.DataFrame(
+        index=hourly_index
+    )
+
+    for worker_name, result in worker_results.items():
+        _, event_log = result
+
+        if event_log.empty:
+            trend_df[worker_name] = 0
+            continue
+
+        temp = event_log.copy()
+
+        temp["hour"] = (
+            pd.to_datetime(
+                temp["reading_time"]
+            ).dt.floor("h")
+        )
+
+        hourly_counts = (
+            temp.groupby("hour")
+            .size()
+            .reindex(
+                hourly_index,
+                fill_value=0,
+            )
+        )
+
+        trend_df[worker_name] = (
+            hourly_counts.astype(int)
+        )
+
+    trend_df.index.name = "Time"
+
+    return trend_df
+
+
+def build_event_type_trend(event_log, date_value):
+    """
+    Builds an hourly Near Miss / STF / FFH trend for one worker.
+    """
+    hourly_index = get_hourly_time_index(date_value)
+
+    display_events = [
+        "Near Miss",
+        "STF",
+        "FFH",
+    ]
+
+    if event_log.empty:
+        return pd.DataFrame(
+            0,
+            index=hourly_index,
+            columns=display_events,
+        )
+
+    temp = event_log.copy()
+
+    temp["hour"] = (
+        pd.to_datetime(
+            temp["reading_time"]
+        ).dt.floor("h")
+    )
+
+    temp["event_display"] = (
+        temp["event"].replace(
+            {
+                "Slip / Trip / Fall": "STF",
+                "Fall From Height": "FFH",
+            }
+        )
+    )
+
+    trend_df = (
+        temp.groupby(
+            [
+                "hour",
+                "event_display",
+            ]
+        )
+        .size()
+        .unstack(
+            fill_value=0
+        )
+        .reindex(
+            hourly_index,
+            fill_value=0,
+        )
+    )
+
+    for event_name in display_events:
+        if event_name not in trend_df.columns:
+            trend_df[event_name] = 0
+
+    trend_df = trend_df[
+        display_events
+    ].astype(int)
+
+    trend_df.index.name = "Time"
+
+    return trend_df
+
+
 
 def display_status(status):
     if status == "Fall From Height":
@@ -1043,6 +1191,40 @@ def display_all_workers():
         st.markdown("### Events by Worker")
         st.bar_chart(event_chart)
 
+    # ======================================================
+    # INCIDENTS OVER TIME - ALL WORKERS
+    # ======================================================
+
+    st.markdown("### 📈 Incidents Over Time by Worker")
+
+    worker_incident_trend = (
+        build_worker_incident_trend(
+            worker_results,
+            selected_date,
+        )
+    )
+
+    if (
+        worker_incident_trend.empty
+        or worker_incident_trend.to_numpy().sum() == 0
+    ):
+        st.info(
+            "No Discord-synced safety incidents "
+            "to plot for this date."
+        )
+    else:
+        st.line_chart(
+            worker_incident_trend,
+            height=380,
+        )
+
+        st.caption(
+            "Hourly Discord-synced incident count for each worker. "
+            "Peaks indicate periods with higher safety-event activity "
+            "and can help supervisors identify higher-risk workers "
+            "or time periods."
+        )
+
     st.markdown("### ⚠️ Discord-Synced Site Event History")
 
     if not all_events:
@@ -1148,6 +1330,39 @@ def display_single_worker():
     col2.metric("🔴 STF", stf_count)
     col3.metric("🚨 FFH", ffh_count)
     col4.metric("Total Events", near_count + stf_count + ffh_count)
+
+    # ======================================================
+    # INCIDENTS OVER TIME - INDIVIDUAL WORKER
+    # ======================================================
+
+    st.markdown("### 📈 Incident Trend Over Time")
+
+    event_type_trend = (
+        build_event_type_trend(
+            event_log,
+            selected_date,
+        )
+    )
+
+    if (
+        event_type_trend.empty
+        or event_type_trend.to_numpy().sum() == 0
+    ):
+        st.info(
+            "No Discord-synced safety incidents "
+            "to plot for this worker on this date."
+        )
+    else:
+        st.line_chart(
+            event_type_trend,
+            height=350,
+        )
+
+        st.caption(
+            "Hourly Near Miss, STF and FFH incidents. "
+            "This highlights when abnormal safety events "
+            "were concentrated during the selected day."
+        )
 
     tab1, tab2, tab3, tab4 = st.tabs(
         [
